@@ -9,8 +9,10 @@
  * 0. Try to detect if it's an expo project and if the bundler is set to metro
  * 1. Resolve the public path relative to wherever the script is being run.
  * 2. Log out some useful info about the web setup, just in case anything goes wrong.
- * 3. Resolve the installed wasm file `canvaskit-wasm/bin/full/canvaskit.wasm`
- *  from `react-native-skia -> canvaskit`.
+ * 3. Resolve the PDF-enabled wasm file shipped with this package
+ *  (`dist/canvaskit-web-pdf/canvaskit.wasm`), the one matching the
+ *  canvaskit.js glue LoadSkiaWeb bundles. A stock canvaskit-wasm binary
+ *  does not match it.
  * 4. Recursively ensure the path exists and copy the file into the desired location.
  *
  *
@@ -63,15 +65,18 @@ function getWetherItsAnExpoProjectWithMetro() {
 }
 
 function getWasmFilePath() {
-  try {
-    return require.resolve("canvaskit-wasm/bin/full/canvaskit.wasm");
-  } catch (error) {
+  const wasmPath = path.resolve(
+    __dirname,
+    "../dist/canvaskit-web-pdf/canvaskit.wasm"
+  );
+  if (!fs.existsSync(wasmPath)) {
     console.error(
-      `Could not find 'canvaskit-wasm'.
-Please install 'react-native-skia' and ensure it can be resolved from your project: ${process.cwd()}`
+      `The PDF-enabled CanvasKit binary is missing: ${wasmPath}
+Install a built react-native-skia-pdf release, or run \`yarn build-canvaskit-web-pdf\` in packages/skia.`
     );
     process.exit(1);
   }
+  return wasmPath;
 }
 
 function getOutputFilePath(isAnExpoProjectWithMetro) {

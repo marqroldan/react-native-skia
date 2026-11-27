@@ -61,7 +61,8 @@ static def resolveNodePackage(packageName, baseDir) {
 
 // The Skia Graphite archives and Dawn, the WebGPU implementation Graphite
 // renders with, are assets of the GitHub release binaries-<version> of this
-// repository, one archive per ABI. binaries.json pins that version and the
+// repository, one archive per ABI (this fork's repository publishes its
+// PDF-enabled Skia under the same tag). binaries.json pins that version and the
 // sha256 of every asset. Gradle downloads the archives of the ABIs being built
 // as dependencies (see the repository and prepareSkiaBinaries below), so they
 // sit in the Gradle user home cache like any other dependency, and
@@ -75,7 +76,7 @@ def downloadedLibs = file("${buildDir}/binaries")
 // REACT_NATIVE_SKIA_BINARIES_URL environment variable.
 def binariesUrl = (project.findProperty('reactNativeSkiaBinariesUrl')
     ?: System.getenv('REACT_NATIVE_SKIA_BINARIES_URL')
-    ?: 'https://github.com/wcandillon/react-native-skia/releases/download').toString()
+    ?: 'https://github.com/marqroldan/react-native-skia/releases/download').toString()
 
 // Binaries built locally with `yarn build-skia` (libs/android) and
 // `yarn build-dawn` (libs/dawn/android) take precedence when present.

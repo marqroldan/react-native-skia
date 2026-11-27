@@ -22,7 +22,8 @@ RNSKIA_DAWN_LIBRARY=libwebgpu_dawn.a
 # MARK: Release and cache policy
 
 # Overrides are resolved when loading the installed manifest, not while sourcing.
-RNSKIA_RELEASE_BASE_URL=https://github.com/wcandillon/react-native-skia/releases/download
+# This fork's repository publishes its PDF-enabled Skia under upstream's tags.
+RNSKIA_RELEASE_BASE_URL=https://github.com/marqroldan/react-native-skia/releases/download
 RNSKIA_LOCK_TIMEOUT_SECONDS=600
 RNSKIA_LOCK_POLL_SECONDS=0.1
 

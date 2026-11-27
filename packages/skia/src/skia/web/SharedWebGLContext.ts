@@ -298,18 +298,43 @@ export class SharedWebGLContext {
 
 const contexts = new WeakMap<CanvasKit, SharedWebGLContext>();
 
+// A CanvasKit build without the WebGL backend (or an override missing these
+// APIs) can only draw on software surfaces.
+const hasSharedWebGLSurfaceApis = (CanvasKit: CanvasKit) =>
+  typeof CanvasKit.GetWebGLContext === "function" &&
+  typeof CanvasKit.MakeWebGLContext === "function" &&
+  typeof CanvasKit.MakeRenderTarget === "function" &&
+  typeof CanvasKit.deleteContext === "function";
+
+const isWebGLUnavailable = (error: unknown) =>
+  error instanceof Error &&
+  (error.message === "Could not create a WebGL context" ||
+    error.message === "Could not create a graphics context");
+
 /**
  * The context shared by the page, created on first use. Null where no canvas
- * can be made (Node), throws where WebGL is unavailable.
+ * can be made (Node), where the browser can't create a WebGL context, or
+ * where CanvasKit lacks the WebGL APIs: callers then draw on software
+ * surfaces. Other initialization errors still propagate.
  */
 export const getSharedWebGLContext = (CanvasKit: CanvasKit) => {
   let shared = contexts.get(CanvasKit);
   if (!shared) {
+    if (!hasSharedWebGLSurfaceApis(CanvasKit)) {
+      return null;
+    }
     const canvas = makeSharedCanvas();
     if (!canvas) {
       return null;
     }
-    shared = new SharedWebGLContext(CanvasKit, canvas);
+    try {
+      shared = new SharedWebGLContext(CanvasKit, canvas);
+    } catch (error) {
+      if (isWebGLUnavailable(error)) {
+        return null;
+      }
+      throw error;
+    }
     contexts.set(CanvasKit, shared);
   }
   return shared;

@@ -71,6 +71,8 @@ let package = Package(
 
         // Skia's public headers only declare the Graphite API with SK_GRAPHITE.
         .define("SK_GRAPHITE", to: "1"),
+        // The Skia binaries are built with skia_enable_pdf: expose Skia.PDF.
+        .define("SK_SUPPORT_PDF", to: "1"),
         .define("SK_IMAGE_READ_PIXELS_DISABLE_LEGACY_API", to: "1"),
         .define("SK_DISABLE_LEGACY_SHAPER_FACTORY", to: "1"),
         // The Skia binaries are release builds: their inline code is compiled

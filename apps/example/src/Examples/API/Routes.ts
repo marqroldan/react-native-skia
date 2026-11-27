@@ -17,6 +17,7 @@ export type Routes = {
   ImageLoading: undefined;
   FontMgr: undefined;
   Data: undefined;
+  PDF: undefined;
   Picture: undefined;
   Checker: undefined;
   UseCanvas: undefined;

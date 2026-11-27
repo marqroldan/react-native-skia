@@ -54,6 +54,16 @@ packages/skia/lib
 packages/skia/libs
 packages/skia/cpp/skia
 packages/skia/cpp/dawn
+# PDF-enabled CanvasKit (scripts/build-canvaskit-web-pdf.js) and its staged
+# loader (scripts/stage-canvaskit-web-pdf-loader.js)
+packages/skia/dist/canvaskit-web-pdf
+packages/skia/src/web/CanvasKitInitWithPDF.js
+packages/skia/src/web/CanvasKitPDFWasmFingerprint.js
+packages/skia/src/web/canvaskit.wasm
+# scripts/pack-pdf-package.js output
+release-staging/
+# Local Emscripten cache of the CanvasKit build
+toolcache/
 
 # BUCK
 buck-out/

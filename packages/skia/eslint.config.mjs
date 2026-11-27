@@ -3,7 +3,7 @@ import wcandillon from "eslint-config-react-native-wcandillon";
 
 export default [
   {
-    ignores: ["lib/**", "libs/**", "dist/**", "android/build/**", "node_modules/**", "*.config.js", "jest.config.js", "*.mjs"]
+    ignores: ["lib/**", "libs/**", "dist/**", "src/web/CanvasKitInitWithPDF.js", "src/web/CanvasKitPDFWasmFingerprint.js", "android/build/**", "node_modules/**", "*.config.js", "jest.config.js", "*.mjs"]
   },
   ...wcandillon,
   {

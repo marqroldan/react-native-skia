@@ -11,12 +11,18 @@
  *   dawn-apple-<sdk>.zip              libwebgpu_dawn.a, metadata.json
  *   checksums.json                    sha256 and size of each
  *
+ * This fork builds Skia with SkPDF (skia_enable_pdf): every libskia.a must
+ * link the PDF backend, and checksums.json then records
+ * `"capabilities": { "pdf": true }`. The release keeps upstream's
+ * binaries-<version> tag; the fork's repository namespaces its assets.
+ *
  * The libs/ tree is what `yarn build-skia` and `yarn build-dawn` produce. The
  * build workflow builds every target in its own job and uploads each output
  * directory as an artifact; `--artifacts` stages those back into libs/ first.
  *
  * Usage:
  *   yarn package-binaries --skia-version=m154_8037_58b [--artifacts=<dir>] [--output=<dir>]
+ *                         [--update-binaries-json]
  *   yarn package-binaries --skia-version=m154_8037_58b --print-version
  *
  * Options:
@@ -35,7 +41,13 @@
  *                   one subdirectory per SDK.
  *   --output        Where the release assets are written (default:
  *                   build/release).
+ *   --dawn-release-dir
+ *                   Reuse existing Dawn release files and checksums.json.
+ *                   Stage their unpacked contents into libs/dawn first.
  *   --print-version Print the derived version and exit.
+ *   --update-binaries-json
+ *                   Copy the generated checksums.json to binaries.json, the
+ *                   pin the package ships, once the assets are written.
  */
 
 import { execFileSync } from "child_process";
@@ -43,6 +55,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { exit } from "process";
+import { isDeepStrictEqual } from "util";
 
 import {
   DawnLib,
@@ -285,6 +298,73 @@ const zip = (archive: string, { cwd, entries }: ArchivePart) => {
   );
 };
 
+// The symbols of the PDF backend. SkPDF::MakeDocument alone proves nothing:
+// without skia_enable_pdf, SkDocument_PDF_None.cpp defines it to return
+// nullptr. The SkPDFDocument overrides only exist in the real implementation
+// (src/pdf/SkPDFDocument.cpp).
+const PdfSymbols = [
+  /SkPDF::MakeDocument\s*\(/,
+  /SkPDFDocument::onBeginPage\s*\(/,
+  /SkPDFDocument::onEndPage\s*\(/,
+  /SkPDFDocument::onClose\s*\(/,
+];
+
+const androidLlvmNm = () => {
+  const ndk = process.env.ANDROID_NDK;
+  if (!ndk) {
+    throw new Error("ANDROID_NDK must be set to check the Android archives");
+  }
+  const prebuilt = path.join(ndk, "toolchains", "llvm", "prebuilt");
+  const host = fs
+    .readdirSync(prebuilt)
+    .find((entry) =>
+      fs.existsSync(path.join(prebuilt, entry, "bin", "llvm-nm"))
+    );
+  if (!host) {
+    throw new Error(`No llvm-nm under ${prebuilt}`);
+  }
+  return path.join(prebuilt, host, "bin", "llvm-nm");
+};
+
+/** Refuses an archive built without the PDF backend. */
+const verifyPdfSymbols = (archive: string, target: "android" | "apple") => {
+  requireFile(archive);
+  const options = { encoding: "utf8" as const, maxBuffer: 512 * 1024 * 1024 };
+  const symbols =
+    target === "android"
+      ? // The target-aware llvm-nm demangles ELF symbols itself.
+        execFileSync(
+          androidLlvmNm(),
+          ["--defined-only", "--extern-only", "--demangle", archive],
+          options
+        )
+      : execFileSync("xcrun", ["c++filt"], {
+          ...options,
+          input: execFileSync("xcrun", ["nm", "-gU", archive], options),
+        });
+  const missing = PdfSymbols.filter((symbol) => !symbol.test(symbols));
+  if (missing.length > 0) {
+    throw new Error(
+      `${archive} does not link the PDF backend (missing ${missing
+        .map((symbol) => symbol.source)
+        .join(", ")}): build Skia with skia_enable_pdf=true`
+    );
+  }
+};
+
+const verifyPdfArchives = () => {
+  for (const abi of ANDROID_ABIS) {
+    verifyPdfSymbols(
+      path.join(LibsRoot, "android", abi, "libskia.a"),
+      "android"
+    );
+  }
+  for (const sdk of appleSDKs) {
+    verifyPdfSymbols(path.join(LibsRoot, "apple", sdk, "libskia.a"), "apple");
+  }
+  console.log("📄 libskia.a links the PDF backend on every ABI and SDK");
+};
+
 const sha256 = (file: string) => {
   const hash = crypto.createHash("sha256");
   const fd = fs.openSync(file, "r");
@@ -310,14 +390,50 @@ const sha256 = (file: string) => {
 const generateReleaseAssets = (
   releaseDir: string,
   skiaVersion: string,
-  version: string
+  version: string,
+  dawnReleaseDir?: string
 ) => {
   // Release jobs must not silently publish a partial universal SDK archive.
   validateAppleLibraries(path.join(LibsRoot, "apple"), appleOutputNames);
   validateAppleLibraries(path.join(DawnLibs, "apple"), [`${DawnLib}.a`]);
+  verifyPdfArchives();
   const dawn = JSON.parse(
     fs.readFileSync(requireFile(path.join(DawnLibs, "metadata.json")), "utf8")
   );
+  const assets = releaseAssets();
+  const reusedDawnAssets = new Map<string, string>();
+  if (dawnReleaseDir) {
+    if (
+      dawnReleaseDir === releaseDir ||
+      dawnReleaseDir.startsWith(releaseDir + path.sep)
+    ) {
+      throw new Error("The Dawn release must be outside the output directory");
+    }
+    const upstream = JSON.parse(
+      fs.readFileSync(path.join(dawnReleaseDir, "checksums.json"), "utf8")
+    );
+    if (
+      upstream.version !== version ||
+      !isDeepStrictEqual(upstream.dawn, dawn)
+    ) {
+      throw new Error("Dawn release metadata does not match the staged Dawn");
+    }
+    for (const { name } of assets.filter((asset) =>
+      asset.name.startsWith("dawn-")
+    )) {
+      const source = requireFile(path.join(dawnReleaseDir, name));
+      const expected = upstream.assets?.[name];
+      if (
+        expected?.size !== fs.statSync(source).size ||
+        expected.sha256 !== sha256(source)
+      ) {
+        throw new Error(
+          `Dawn release asset ${name} failed integrity verification`
+        );
+      }
+      reusedDawnAssets.set(name, source);
+    }
+  }
 
   console.log(`🏷️  ${releaseTag(version)} → ${releaseDir}`);
   fileOps.rm(releaseDir);
@@ -325,12 +441,14 @@ const generateReleaseAssets = (
 
   const checksums: Record<string, { sha256: string; size: number }> = {};
   let total = 0;
-  for (const asset of releaseAssets()) {
+  for (const asset of assets) {
     const archive = path.join(releaseDir, asset.name);
-    if (asset.file) {
-      fs.copyFileSync(asset.file, archive);
+    const source = reusedDawnAssets.get(asset.name) ?? asset.file;
+    if (source) {
+      fs.copyFileSync(source, archive);
+    } else {
+      asset.parts?.forEach((part) => zip(archive, part));
     }
-    asset.parts?.forEach((part) => zip(archive, part));
     const { size } = fs.statSync(archive);
     checksums[asset.name] = { sha256: sha256(archive), size };
     total += size;
@@ -340,6 +458,9 @@ const generateReleaseAssets = (
     version,
     tag: releaseTag(version),
     skia: skiaVersion,
+    // Set only once verifyPdfArchives passed: pack-pdf-package.js requires it,
+    // so upstream's stock binaries.json cannot be packaged by accident.
+    capabilities: { pdf: true },
     dawn,
     assets: checksums,
   };
@@ -379,7 +500,19 @@ export const packageBinaries = (values = process.argv.slice(2)) => {
   console.log(`Version:      ${version}`);
   console.log("");
 
-  generateReleaseAssets(outputDir, skiaVersion, version);
+  const dawnReleaseDir =
+    typeof args["dawn-release-dir"] === "string"
+      ? path.resolve(args["dawn-release-dir"])
+      : undefined;
+  generateReleaseAssets(outputDir, skiaVersion, version, dawnReleaseDir);
+
+  if (args["update-binaries-json"]) {
+    fs.copyFileSync(
+      path.join(outputDir, "checksums.json"),
+      path.join(PackageRoot, "binaries.json")
+    );
+    console.log(`📌 binaries.json now pins ${releaseTag(version)}`);
+  }
 };
 
 if (require.main === module) {

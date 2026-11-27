@@ -93,6 +93,32 @@ function historyApiFallback(middleware) {
   };
 }
 
+// Serves the PDF-enabled canvaskit.wasm that matches the canvaskit.js glue
+// react-native-skia bundles (see index.web.js), built by
+// `yarn build-canvaskit-web-pdf` in packages/skia.
+function serveCanvasKitWasm(middleware) {
+  const fs = require("fs");
+  const wasm = path.join(
+    path.dirname(require.resolve("react-native-skia/package.json")),
+    "dist/canvaskit-web-pdf/canvaskit.wasm",
+  );
+  return (req, res, next) => {
+    if ((req.url ?? "").split("?")[0] !== "/canvaskit.wasm") {
+      return middleware(req, res, next);
+    }
+    if (!fs.existsSync(wasm)) {
+      res.statusCode = 404;
+      res.end(
+        `Missing ${wasm}: run yarn build-canvaskit-web-pdf in packages/skia.`,
+      );
+      return undefined;
+    }
+    res.setHeader("Content-Type", "application/wasm");
+    fs.createReadStream(wasm).pipe(res);
+    return undefined;
+  };
+}
+
 function getWebMetroConfig(config) {
   config.resolver = config.resolver ?? {};
   config.resolver.platforms = ["ios", "android", "web"];
@@ -115,6 +141,11 @@ function getWebMetroConfig(config) {
       };
     }
 
+    // The CanvasKit glue only reads these under Node.
+    if (moduleName === "fs" || moduleName === "path") {
+      return { type: "empty" };
+    }
+
     // Let default config handle other modules
     return origResolveRequest(context, moduleName, platform);
   };
@@ -125,10 +156,12 @@ function getWebMetroConfig(config) {
   config.server = config.server ?? {};
   const origEnhanceMiddleware = config.server.enhanceMiddleware;
   config.server.enhanceMiddleware = (middleware, server) =>
-    historyApiFallback(
-      origEnhanceMiddleware
-        ? origEnhanceMiddleware(middleware, server)
-        : middleware,
+    serveCanvasKitWasm(
+      historyApiFallback(
+        origEnhanceMiddleware
+          ? origEnhanceMiddleware(middleware, server)
+          : middleware,
+      ),
     );
 
   return config;

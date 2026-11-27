@@ -1,4 +1,5 @@
 import { AppRegistry } from "react-native";
+import { LoadSkiaWeb } from "react-native-skia/src/web";
 
 import App from "./src/App";
 import { name as appName } from "./app.json";
@@ -15,10 +16,10 @@ if (process.env.NODE_ENV !== "production") {
   }
 }
 
-CanvasKitInit({
-  locateFile: (file) =>
-    `https://unpkg.com/canvaskit-wasm@0.41.1/bin/full/${file}`,
-}).then((CanvasKit) => {
-  window.CanvasKit = global.CanvasKit = CanvasKit;
+// The PDF-enabled CanvasKit bundled with react-native-skia. Its matching
+// canvaskit.wasm is served by metro.config.js (it isn't the stock
+// canvaskit-wasm binary, so a CDN copy doesn't fit).
+LoadSkiaWeb({ locateFile: (file) => `/${file}` }).then(() => {
+  window.CanvasKit = global.CanvasKit;
   AppRegistry.runApplication(appName, { rootTag });
 });

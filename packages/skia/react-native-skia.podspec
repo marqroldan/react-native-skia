@@ -14,7 +14,7 @@ stdout, stderr, status = Open3.capture3(
 raise "react-native-skia: #{stderr.strip}" unless status.success?
 binary_config = JSON.parse(stdout)
 
-preprocessor_defs = '$(inherited) SK_GRAPHITE=1 SK_RELEASE=1 SK_IMAGE_READ_PIXELS_DISABLE_LEGACY_API=1 SK_DISABLE_LEGACY_SHAPER_FACTORY=1'
+preprocessor_defs = '$(inherited) SK_GRAPHITE=1 SK_SUPPORT_PDF=1 SK_RELEASE=1 SK_IMAGE_READ_PIXELS_DISABLE_LEGACY_API=1 SK_DISABLE_LEGACY_SHAPER_FACTORY=1'
 binary_search_path = '$(inherited) "$(PODS_CONFIGURATION_BUILD_DIR)/ReactNativeSkiaBinaries"'
 
 Pod::Spec.new do |s|
@@ -24,7 +24,7 @@ Pod::Spec.new do |s|
   s.description  = <<-DESC
                   react-native-skia
                    DESC
-  s.homepage     = "https://github.com/wcandillon/react-native-skia"
+  s.homepage     = "https://github.com/marqroldan/react-native-skia"
   s.license      = "MIT"
   s.license    = { :type => "MIT", :file => "LICENSE.md" }
   s.authors      = {
@@ -32,7 +32,7 @@ Pod::Spec.new do |s|
     "William Candillon" => "wcandillon@gmail.com"
   }
   s.platforms    = { :ios => "15.1", :tvos => "15.1", :osx => "14.0" }
-  s.source       = { :git => "https://github.com/wcandillon/react-native-skia.git", :tag => "#{s.version}" }
+  s.source       = { :git => "https://github.com/marqroldan/react-native-skia.git", :tag => "#{s.version}" }
 
   s.requires_arc = true
   s.pod_target_xcconfig = {

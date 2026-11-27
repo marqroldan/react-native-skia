@@ -1,0 +1,416 @@
+#pragma once
+
+#include <cstring>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include <jsi/jsi.h>
+
+#include "JsiSkCanvas.h"
+#include "JsiSkData.h"
+#include "JsiSkNativeObjects.h"
+#include "JsiSkRect.h"
+#include "api/third_party/base64.h"
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkData.h"
+#include "include/core/SkDocument.h"
+#include "include/core/SkStream.h"
+#include "include/docs/SkPDFDocument.h"
+
+#pragma clang diagnostic pop
+
+namespace RNSkia {
+
+namespace jsi = facebook::jsi;
+
+/**
+ * Plain C++ (JSI-free) wrapper around an SkPDF document. It owns the output
+ * stream, tracks the document/page lifecycle explicitly and reports precise
+ * errors so that the JSI layer can map them to helpful messages.
+ */
+class RNSkPDFDocument {
+public:
+  enum class State { OpenNoPage, OpenWithPage, Closed, Aborted };
+
+  enum class Error {
+    None,
+    PageAlreadyOpen,
+    NoPageOpen,
+    AlreadyClosed,
+    Aborted,
+    NotClosed,
+    InvalidPageSize
+  };
+
+  /**
+   * Creates a new PDF document writing into an internal in-memory stream.
+   * Returns nullptr when Skia could not create the document, which happens
+   * when the Skia binaries were built without PDF support (skia_enable_pdf).
+   */
+  static std::shared_ptr<RNSkPDFDocument>
+  Make(const SkPDF::Metadata &metadata) {
+    auto document = std::shared_ptr<RNSkPDFDocument>(new RNSkPDFDocument());
+    document->_document = SkPDF::MakeDocument(&document->_stream, metadata);
+    if (document->_document == nullptr) {
+      return nullptr;
+    }
+    return document;
+  }
+
+  ~RNSkPDFDocument() {
+    // Abort a still-open document before dropping it - ~SkDocument would
+    // otherwise run a full implicit close(), which is needlessly expensive
+    // when the output is about to be thrown away (e.g. on GC).
+    if (_document != nullptr &&
+        (_state == State::OpenNoPage || _state == State::OpenWithPage)) {
+      _document->abort();
+    }
+  }
+
+  std::pair<Error, SkCanvas *> beginPage(SkScalar width, SkScalar height,
+                                         const SkRect *contentRect) {
+    switch (_state) {
+    case State::OpenWithPage:
+      return {Error::PageAlreadyOpen, nullptr};
+    case State::Closed:
+      return {Error::AlreadyClosed, nullptr};
+    case State::Aborted:
+      return {Error::Aborted, nullptr};
+    case State::OpenNoPage:
+      break;
+    }
+    if (!(width > 0 && height > 0)) {
+      return {Error::InvalidPageSize, nullptr};
+    }
+    auto *canvas = _document->beginPage(width, height, contentRect);
+    if (canvas == nullptr) {
+      // Unexpected: the document rejected the page even though our state
+      // machine and size validation allowed it.
+      return {Error::None, nullptr};
+    }
+    _state = State::OpenWithPage;
+    return {Error::None, canvas};
+  }
+
+  Error endPage() {
+    switch (_state) {
+    case State::OpenNoPage:
+      return Error::NoPageOpen;
+    case State::Closed:
+      return Error::AlreadyClosed;
+    case State::Aborted:
+      return Error::Aborted;
+    case State::OpenWithPage:
+      break;
+    }
+    _document->endPage();
+    _state = State::OpenNoPage;
+    return Error::None;
+  }
+
+  Error close() {
+    switch (_state) {
+    case State::OpenWithPage:
+      return Error::PageAlreadyOpen;
+    case State::Closed:
+      return Error::AlreadyClosed;
+    case State::Aborted:
+      return Error::Aborted;
+    case State::OpenNoPage:
+      break;
+    }
+    _document->close();
+    _result = _stream.detachAsData();
+    _document = nullptr;
+    _state = State::Closed;
+    return Error::None;
+  }
+
+  Error abort() {
+    switch (_state) {
+    case State::Aborted:
+      // Aborting an already aborted document is a no-op.
+      return Error::None;
+    case State::Closed:
+      return Error::AlreadyClosed;
+    case State::OpenNoPage:
+    case State::OpenWithPage:
+      break;
+    }
+    _document->abort();
+    _document = nullptr;
+    _stream.reset();
+    _state = State::Aborted;
+    return Error::None;
+  }
+
+  sk_sp<SkData> getResult() const { return _result; }
+
+  State state() const { return _state; }
+
+private:
+  RNSkPDFDocument() = default;
+
+  // _stream is declared before _document so it is destroyed last - the
+  // document may still reference the stream while being torn down.
+  SkDynamicMemoryWStream _stream;
+  sk_sp<SkDocument> _document;
+  State _state = State::OpenNoPage;
+  sk_sp<SkData> _result;
+};
+
+/**
+ * Canvas handed out by JsiSkPDFDocument::beginPage. It stays valid only while
+ * its page is open: once the page ends the wrapper is detached from the
+ * document-owned SkCanvas, so drawing into a finished page throws the same
+ * error as any other canvas whose owner is gone (see JsiSkCanvas::getCanvas)
+ * instead of writing through a dangling pointer.
+ *
+ * It deliberately reuses the shared "Canvas" prototype instead of declaring a
+ * NativeObject class of its own: every SkCanvas method - including ones added
+ * upstream later - keeps working, and draw calls stay on the fast prototype
+ * path. Resolving the instance works because jsi::Object::getNativeState<T>
+ * dynamic-casts, and this class derives from JsiSkCanvas.
+ */
+class JsiSkPDFPageCanvas : public JsiSkCanvas {
+public:
+  JsiSkPDFPageCanvas(std::shared_ptr<RNSkPlatformContext> context,
+                     SkCanvas *pageCanvas,
+                     std::shared_ptr<RNSkPDFDocument> owner)
+      : JsiSkCanvas(std::move(context), pageCanvas), _owner(std::move(owner)) {}
+
+  void invalidate() {
+    detach();
+    _owner.reset();
+  }
+
+private:
+  // Keeps the document (and therefore the page SkCanvas) alive while the page
+  // is open, even if JS drops the document wrapper first.
+  std::shared_ptr<RNSkPDFDocument> _owner;
+};
+
+class JsiSkPDFDocument
+    : public JsiSkWrappingSharedPtrNativeObject<JsiSkPDFDocument,
+                                                RNSkPDFDocument> {
+public:
+  static constexpr const char *CLASS_NAME = "PDFDocument";
+
+  JsiSkPDFDocument(std::shared_ptr<RNSkPlatformContext> context,
+                   std::shared_ptr<RNSkPDFDocument> document)
+      : JsiSkWrappingSharedPtrNativeObject<JsiSkPDFDocument, RNSkPDFDocument>(
+            std::move(context), std::move(document)) {}
+
+  // The document owns the page canvas: detach a wrapper JS still holds before
+  // the document goes. RNSkPDFDocument aborts a still-open document when its
+  // last reference is released.
+  ~JsiSkPDFDocument() override { invalidatePageCanvas(); }
+
+  JSI_HOST_FUNCTION(beginPage) {
+    auto width = static_cast<SkScalar>(
+        getArgumentAsNumber(runtime, arguments, count, 0));
+    auto height = static_cast<SkScalar>(
+        getArgumentAsNumber(runtime, arguments, count, 1));
+    std::shared_ptr<SkRect> contentRect;
+    if (count > 2 && !arguments[2].isUndefined() && !arguments[2].isNull()) {
+      contentRect = JsiSkRect::fromValue(runtime, arguments[2]);
+    }
+    auto document = getObject();
+    auto result = document->beginPage(width, height, contentRect.get());
+    switch (result.first) {
+    case RNSkPDFDocument::Error::PageAlreadyOpen:
+      throw jsi::JSError(runtime,
+                         "beginPage() failed: a page is already open. Call "
+                         "endPage() before starting a new page.");
+    case RNSkPDFDocument::Error::InvalidPageSize:
+      throw jsi::JSError(runtime,
+                         "beginPage() failed: width and height must be > 0.");
+    case RNSkPDFDocument::Error::AlreadyClosed:
+      throw jsi::JSError(
+          runtime,
+          "This PDF document is closed. No further pages can be added.");
+    case RNSkPDFDocument::Error::Aborted:
+      throw jsi::JSError(
+          runtime, "This PDF document was aborted and can no longer be used.");
+    default:
+      break;
+    }
+    if (result.second == nullptr) {
+      throw jsi::JSError(
+          runtime,
+          "beginPage() failed: Skia could not create the page canvas.");
+    }
+    _pageCanvas = std::make_shared<JsiSkPDFPageCanvas>(getContext(),
+                                                       result.second, document);
+    // Hand it out under the shared Canvas prototype - see JsiSkPDFPageCanvas.
+    return makeJsiObject<JsiSkCanvas>(runtime, _pageCanvas);
+  }
+
+  JSI_HOST_FUNCTION(endPage) {
+    auto document = getObject();
+    switch (document->state()) {
+    case RNSkPDFDocument::State::OpenNoPage:
+      throw jsi::JSError(
+          runtime,
+          "endPage() failed: no page is open. Call beginPage() first.");
+    case RNSkPDFDocument::State::Closed:
+      throw jsi::JSError(
+          runtime,
+          "This PDF document is closed. No further pages can be added.");
+    case RNSkPDFDocument::State::Aborted:
+      throw jsi::JSError(
+          runtime, "This PDF document was aborted and can no longer be used.");
+    case RNSkPDFDocument::State::OpenWithPage:
+      break;
+    }
+    // Detach the JS-facing canvas before Skia destroys the page canvas.
+    invalidatePageCanvas();
+    document->endPage();
+    return jsi::Value::undefined();
+  }
+
+  JSI_HOST_FUNCTION(close) {
+    auto document = getObject();
+    switch (document->state()) {
+    case RNSkPDFDocument::State::OpenWithPage:
+      throw jsi::JSError(runtime, "close() failed: a page is still open. Call "
+                                  "endPage() before closing the document.");
+    case RNSkPDFDocument::State::Aborted:
+      throw jsi::JSError(
+          runtime, "This PDF document was aborted and can no longer be used.");
+    case RNSkPDFDocument::State::Closed:
+      // close() is idempotent: return the cached bytes.
+      return resultToUint8Array(runtime, document);
+    case RNSkPDFDocument::State::OpenNoPage:
+      break;
+    }
+    invalidatePageCanvas();
+    document->close();
+    return resultToUint8Array(runtime, document);
+  }
+
+  JSI_HOST_FUNCTION(makeData) {
+    auto document = getObject();
+    if (document->state() != RNSkPDFDocument::State::Closed) {
+      throw jsi::JSError(runtime,
+                         "The PDF document is not finished. Call close() "
+                         "before reading the output.");
+    }
+    return makeJsiObject(runtime, std::make_shared<JsiSkData>(
+                                      getContext(), document->getResult()));
+  }
+
+  JSI_HOST_FUNCTION(getBase64) {
+    auto document = getObject();
+    if (document->state() != RNSkPDFDocument::State::Closed) {
+      throw jsi::JSError(runtime,
+                         "The PDF document is not finished. Call close() "
+                         "before reading the output.");
+    }
+    auto data = document->getResult();
+    auto len = Base64::Encode(data->bytes(), data->size(), nullptr);
+    auto buffer = std::string(len, 0);
+    Base64::Encode(data->bytes(), data->size(),
+                   reinterpret_cast<void *>(&buffer[0]));
+    return jsi::String::createFromAscii(runtime, buffer);
+  }
+
+  JSI_HOST_FUNCTION(abort) {
+    auto document = getObject();
+    if (document->state() == RNSkPDFDocument::State::Closed) {
+      throw jsi::JSError(runtime,
+                         "abort() failed: the document is already closed.");
+    }
+    invalidatePageCanvas();
+    document->abort();
+    return jsi::Value::undefined();
+  }
+
+  std::string getState() {
+    switch (getObject()->state()) {
+    case RNSkPDFDocument::State::OpenNoPage:
+      return "open";
+    case RNSkPDFDocument::State::OpenWithPage:
+      return "page-open";
+    case RNSkPDFDocument::State::Closed:
+      return "closed";
+    case RNSkPDFDocument::State::Aborted:
+      return "aborted";
+    }
+    return "aborted";
+  }
+
+  static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
+    // installCommon installs dispose(); __typename__ ("PDFDocument") and
+    // __box() are installed by NativeObject::installPrototype.
+    installCommon(runtime, prototype);
+    installHostMethod(runtime, prototype, "beginPage",
+                      &JsiSkPDFDocument::beginPage);
+    installHostMethod(runtime, prototype, "endPage",
+                      &JsiSkPDFDocument::endPage);
+    installHostMethod(runtime, prototype, "close", &JsiSkPDFDocument::close);
+    installHostMethod(runtime, prototype, "makeData",
+                      &JsiSkPDFDocument::makeData);
+    installHostMethod(runtime, prototype, "getBase64",
+                      &JsiSkPDFDocument::getBase64);
+    installHostMethod(runtime, prototype, "abort", &JsiSkPDFDocument::abort);
+    installGetter(runtime, prototype, "state", &JsiSkPDFDocument::getState);
+  }
+
+  size_t getMemoryPressure() override { return 1024 * 1024; }
+
+protected:
+  void releaseResources() override {
+    invalidatePageCanvas();
+    auto document = getObjectUnchecked();
+    if (document) {
+      auto state = document->state();
+      if (state == RNSkPDFDocument::State::OpenNoPage ||
+          state == RNSkPDFDocument::State::OpenWithPage) {
+        document->abort();
+      }
+    }
+    setObject(nullptr);
+  }
+
+private:
+  void invalidatePageCanvas() {
+    if (_pageCanvas) {
+      _pageCanvas->invalidate();
+      _pageCanvas = nullptr;
+    }
+  }
+
+  jsi::Value
+  resultToUint8Array(jsi::Runtime &runtime,
+                     const std::shared_ptr<RNSkPDFDocument> &document) {
+    auto data = document->getResult();
+    if (data == nullptr) {
+      throw jsi::JSError(
+          runtime, "close() failed: Skia did not produce any PDF output.");
+    }
+    auto arrayCtor =
+        runtime.global().getPropertyAsFunction(runtime, "Uint8Array");
+    size_t size = data->size();
+
+    jsi::Object array =
+        arrayCtor.callAsConstructor(runtime, static_cast<double>(size))
+            .getObject(runtime);
+    jsi::ArrayBuffer buffer =
+        array.getProperty(runtime, jsi::PropNameID::forAscii(runtime, "buffer"))
+            .asObject(runtime)
+            .getArrayBuffer(runtime);
+
+    auto bfrPtr = reinterpret_cast<uint8_t *>(buffer.data(runtime));
+    memcpy(bfrPtr, data->bytes(), size);
+    return array;
+  }
+
+  std::shared_ptr<JsiSkPDFPageCanvas> _pageCanvas;
+};
+} // namespace RNSkia

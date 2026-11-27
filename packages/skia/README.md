@@ -64,3 +64,80 @@ See the [WebGPU documentation](https://wcandillon.github.io/react-native-skia/do
 ## Contributing
 
 For detailed information on library development, building, testing, and contributing guidelines, please see [CONTRIBUTING.md](packages/skia/CONTRIBUTING.md).
+
+## PDF fork (3.13.1 / Skia m158a)
+
+This fork adds `Skia.PDF` and `renderAsPDF` to React Native Skia 3.13.1 on
+iOS, Android, macOS and Web. Install it under the canonical dependency name so
+that libraries importing `react-native-skia` share one runtime:
+
+```sh
+npm install react-native-skia@npm:react-native-skia-pdf@3.13.1
+```
+
+PDF pages use points (72 points per inch). Call `beginPage`, draw with its
+canvas, then call `endPage`; after all pages call `close()` for a `Uint8Array`
+(`makeData()` and `getBase64()` read the same bytes). A page canvas must not be
+used after its page ends. `abort()` discards an unfinished document.
+`renderAsPDF([{ width, height, element }], metadata)` renders Skia React
+elements; resolve asynchronous images and fonts before invoking it. Check
+`Skia.PDF.isAvailable()` before creating a document.
+
+```ts
+import { Skia, renderAsPDF } from "react-native-skia";
+
+const doc = Skia.PDF.MakeDocument({ title: "Report" });
+const canvas = doc.beginPage(612, 792);
+canvas.drawCircle(306, 396, 100, Skia.Paint());
+doc.endPage();
+const bytes = doc.close();
+```
+
+### Native binaries
+
+The native Skia binaries are built with `skia_enable_pdf` and published as the
+GitHub release `binaries-<version>` of this fork
+(`https://github.com/marqroldan/react-native-skia/releases`), which
+`binaries.json` pins; its `capabilities.pdf` records that every `libskia.a`
+links the PDF backend. Gradle, CocoaPods and SwiftPM download them from there;
+`REACT_NATIVE_SKIA_BINARIES_URL` still selects a mirror. Dawn is the upstream
+release's, so it pairs with the `react-native-webgpu` of the same release (same
+version and Dawn commit).
+
+### Web
+
+The web loader bundles a PDF-enabled CanvasKit build (WebGL and SkPDF
+together, with software surfaces where WebGL is unavailable). Serve its
+matching `canvaskit.wasm`, which differs from the stock `canvaskit-wasm` binary:
+
+```sh
+npx setup-skia-web public
+```
+
+```ts
+import { LoadSkiaWeb } from "react-native-skia/lib/module/web";
+await LoadSkiaWeb({ locateFile: (file) => `/${file}` });
+```
+
+A stock CanvasKit from a CDN can still be passed as `CanvasKitInit`, but
+`Skia.PDF` is then unavailable.
+
+### Building a release
+
+From `packages/skia`, with the submodules checked out:
+
+```sh
+yarn build-skia                      # every Android ABI and Apple SDK, with SkPDF
+yarn build-dawn
+yarn package-binaries --skia-version=m158a --update-binaries-json
+# upload build/release/* as the fork's GitHub release binaries-158.1.0
+yarn build-canvaskit-web-pdf         # dist/canvaskit-web-pdf
+yarn build
+node scripts/pack-pdf-package.js --version=3.13.1 --release-dir=build/release
+```
+
+To reuse upstream Dawn, stage its unpacked archives in `libs/dawn` and pass
+`--dawn-release-dir=/path/to/upstream-assets` to `package-binaries`. Put the
+upstream release manifest in that directory as `checksums.json`. The packer
+verifies the original Dawn files and copies them byte for byte so they match
+the checksums pinned by `react-native-webgpu`.

@@ -13,8 +13,9 @@ import extract from "extract-zip";
 
 const PackageRoot = path.join(__dirname, "..");
 const AssetName = "dawn-headers.zip";
+// The releases of this fork (see apple-binaries-utils.sh).
 const ReleaseBaseURL =
-  "https://github.com/wcandillon/react-native-skia/releases/download";
+  "https://github.com/marqroldan/react-native-skia/releases/download";
 
 /** Header archives are small; hash their complete bytes before extraction. */
 const sha256 = (file: string) =>

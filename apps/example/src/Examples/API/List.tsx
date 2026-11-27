@@ -1,9 +1,10 @@
 import * as React from "react";
-import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
+import { ScrollView, Text, View, Pressable } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
 import type { Routes } from "./Routes";
+import { styles } from "./List.styles";
 
 export const examples = [
   {
@@ -99,6 +100,10 @@ export const examples = [
     title: "📊 Data",
   },
   {
+    screen: "PDF",
+    title: "📄 PDF",
+  },
+  {
     screen: "Picture",
     title: "🖼 Picture",
   },
@@ -159,21 +164,6 @@ export const examples = [
     title: "🕸️ Web",
   },
 ] as const;
-
-const styles = StyleSheet.create({
-  container: {},
-  content: {
-    paddingBottom: 32,
-  },
-  thumbnail: {
-    backgroundColor: "white",
-    padding: 32,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  title: {
-    color: "black",
-  },
-});
 
 export const List = () => {
   const navigation = useNavigation<NativeStackNavigationProp<Routes, "List">>();

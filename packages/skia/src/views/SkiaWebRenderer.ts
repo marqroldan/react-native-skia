@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { LayoutChangeEvent } from "react-native";
 
 import type { SkRect, SkPicture, SkImage } from "../skia/types";
+import { JsiSkSurface } from "../skia/web/JsiSkSurface";
 import { getSharedWebGLContext } from "../skia/web/SharedWebGLContext";
 import type { SharedWebGLContext } from "../skia/web/SharedWebGLContext";
 
@@ -51,6 +52,103 @@ const owners = new WeakMap<HTMLCanvasElement, Renderer>();
 // ancestor (nor itself) has display: none. An element that isn't has no box.
 const isRendered = (canvas: HTMLCanvasElement) =>
   canvas.isConnected && canvas.getClientRects().length > 0;
+
+// Frees the element's bitmap once a disposed renderer is known not to be on
+// screen anymore and no other renderer took the element over (see
+// WebGLRenderer.dispose).
+const releaseCanvas = (canvas: HTMLCanvasElement, renderer: Renderer) => {
+  queueMicrotask(() => {
+    if (owners.get(canvas) !== renderer || isRendered(canvas)) {
+      return;
+    }
+    owners.delete(canvas);
+    canvas.width = 0;
+    canvas.height = 0;
+  });
+};
+
+/**
+ * Draws on a CPU surface of the element itself, where the page has no WebGL
+ * context to share (WebGL disabled or unavailable, or a CanvasKit build
+ * without it).
+ */
+export class SoftwareRenderer implements Renderer {
+  private surface: JsiSkSurface | null = null;
+  private pd = 1;
+  // The element's size in pixels.
+  private width = 0;
+  private height = 0;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    owners.set(canvas, this);
+    this.onResize();
+  }
+
+  onResize() {
+    const { canvas } = this;
+    this.pd = window.devicePixelRatio || 1;
+    const width = Math.floor(canvas.clientWidth * this.pd);
+    const height = Math.floor(canvas.clientHeight * this.pd);
+    if (width === this.width && height === this.height && this.surface) {
+      return;
+    }
+    this.releaseSurface();
+    this.width = width;
+    this.height = height;
+    // Sizing the element clears it; the view repaints after a resize.
+    canvas.width = width;
+    canvas.height = height;
+    if (width === 0 || height === 0) {
+      return;
+    }
+    const surface = CanvasKit.MakeSWCanvasSurface(canvas);
+    if (!surface) {
+      console.warn(
+        `[react-native-skia] Could not create a ${width}x${height} software surface: the canvas stays blank.`
+      );
+      return;
+    }
+    this.surface = new JsiSkSurface(CanvasKit, surface);
+  }
+
+  draw(frame: WebFrame) {
+    const { surface, pd } = this;
+    if (!surface) {
+      return false;
+    }
+    const canvas = surface.getCanvas();
+    canvas.clear(CanvasKit.TRANSPARENT);
+    canvas.save();
+    canvas.scale(pd, pd);
+    for (const picture of frame) {
+      canvas.drawPicture(picture);
+    }
+    canvas.restore();
+    // Copies the pixels onto the element.
+    surface.flush();
+    return true;
+  }
+
+  makeImageSnapshot(frame: WebFrame, rect?: SkRect): SkImage | null {
+    if (!this.draw(frame) || !this.surface) {
+      return null;
+    }
+    return this.surface.makeImageSnapshot(dp2Pixel(this.pd, rect));
+  }
+
+  dispose(): void {
+    this.releaseSurface();
+    this.width = 0;
+    this.height = 0;
+    releaseCanvas(this.canvas, this);
+  }
+
+  private releaseSurface() {
+    const { surface } = this;
+    this.surface = null;
+    surface?.dispose();
+  }
+}
 
 export class WebGLRenderer implements Renderer {
   private readonly shared: SharedWebGLContext;
@@ -165,14 +263,7 @@ export class WebGLRenderer implements Renderer {
     // still sees. So the check waits for the commit to be over, and leaves
     // the frame alone if the element is still rendered or if another
     // renderer has taken it over (StrictMode's effect re-run).
-    queueMicrotask(() => {
-      if (owners.get(canvas) !== this || isRendered(canvas)) {
-        return;
-      }
-      owners.delete(canvas);
-      canvas.width = 0;
-      canvas.height = 0;
-    });
+    releaseCanvas(canvas, this);
   }
 }
 
@@ -254,9 +345,11 @@ export const useSkiaWebRenderer = (
     if (!canvas) {
       return undefined;
     }
-    const renderer: Renderer = new WebGLRenderer(canvas, () =>
-      hostRef.current.paint(renderer)
-    );
+    // The page's shared WebGL context when there is one, else a software
+    // surface on the element itself.
+    const renderer: Renderer = getSharedWebGLContext(CanvasKit)
+      ? new WebGLRenderer(canvas, () => hostRef.current.paint(renderer))
+      : new SoftwareRenderer(canvas);
     rendererRef.current = renderer;
 
     const paint = () => hostRef.current.paint(renderer);

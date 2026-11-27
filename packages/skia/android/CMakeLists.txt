@@ -19,6 +19,9 @@ message("-- SKIA_LIBS_PATH: ${SKIA_LIBS_PATH}")
 
 # Skia's public headers only declare the Graphite API with SK_GRAPHITE set.
 add_definitions(-DSK_GRAPHITE)
+# The Skia binaries are built with skia_enable_pdf (see
+# scripts/skia-configuration.ts): expose Skia.PDF.
+add_definitions(-DSK_SUPPORT_PDF)
 # The Skia binaries are release builds: their inline code is compiled the same
 # way here in every configuration, else a Debug build mixes the SK_DEBUG
 # assertions compiled into this library with the release code of the Skia

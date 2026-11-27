@@ -90,7 +90,10 @@ export const commonArgs = [
   ["is_official_build", !DEBUG],
   ["skia_enable_skottie", true],
   ["is_debug", DEBUG],
-  ["skia_enable_pdf", false],
+  // This fork exposes SkPDF as Skia.PDF (SK_SUPPORT_PDF in the podspec,
+  // Package.swift and android/CMakeLists.txt). package-binaries.ts refuses
+  // archives without the PDF backend.
+  ["skia_enable_pdf", true],
   ["paragraph_tests_enabled", false],
   ["is_component_build", false],
   // Graphite only: Ganesh is not used on any platform.
