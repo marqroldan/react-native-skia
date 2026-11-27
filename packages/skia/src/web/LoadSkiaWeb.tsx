@@ -74,7 +74,7 @@ const mismatchError = (url: string, details: string) =>
       "the PDF-enabled canvaskit.js bundled with react-native-skia " +
       `(${CanvasKitPDFWasmFingerprint.artifactName}). ${details} ` +
       `Make sure locateFile points to the ${WASM_FILE} copied by ` +
-      "`npx setup-skia-web` (dist/canvaskit-web-pdf/canvaskit.wasm in the " +
+      "`npx setup-skia-web` (src/web/canvaskit.wasm in the " +
       "package): a stock canvaskit-wasm binary does not match this build."
   );
 

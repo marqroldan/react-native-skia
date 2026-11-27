@@ -41,6 +41,7 @@ const { execFileSync } = require("child_process");
 
 const {
   stagePdfCanvasKitLoaders,
+  fingerprintModule,
   LOADER,
   FINGERPRINT,
   WASM,
@@ -226,6 +227,21 @@ function validateWebArtifact(binaries) {
     if (manifest.files?.[name] !== sha256(path.join(artifactDir, name))) {
       fail(`dist/canvaskit-web-pdf/${name} does not match manifest.json`);
     }
+  }
+
+  // The tracked src/web copies must already be this build: staging would
+  // otherwise rewrite committed files while packing.
+  const trackedWasm = requireFile(path.join("src/web", WASM));
+  if (
+    sha256(requireFile(path.join("src/web", LOADER))) !==
+      manifest.files["canvaskit.js"] ||
+    sha256(trackedWasm) !== manifest.files[WASM] ||
+    fs.readFileSync(requireFile(path.join("src/web", FINGERPRINT)), "utf8") !==
+      fingerprintModule(manifest, fs.readFileSync(trackedWasm))
+  ) {
+    fail(
+      "src/web does not hold this Web PDF build: run yarn stage-canvaskit-web-pdf and commit src/web"
+    );
   }
 
   // The loader next to src/web (Metro reads src via the react-native field)

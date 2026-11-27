@@ -10,7 +10,7 @@
  * 1. Resolve the public path relative to wherever the script is being run.
  * 2. Log out some useful info about the web setup, just in case anything goes wrong.
  * 3. Resolve the PDF-enabled wasm file shipped with this package
- *  (`dist/canvaskit-web-pdf/canvaskit.wasm`), the one matching the
+ *  (`src/web/canvaskit.wasm`), the one matching the
  *  canvaskit.js glue LoadSkiaWeb bundles. A stock canvaskit-wasm binary
  *  does not match it.
  * 4. Recursively ensure the path exists and copy the file into the desired location.
@@ -65,14 +65,11 @@ function getWetherItsAnExpoProjectWithMetro() {
 }
 
 function getWasmFilePath() {
-  const wasmPath = path.resolve(
-    __dirname,
-    "../dist/canvaskit-web-pdf/canvaskit.wasm"
-  );
+  const wasmPath = path.resolve(__dirname, "../src/web/canvaskit.wasm");
   if (!fs.existsSync(wasmPath)) {
     console.error(
       `The PDF-enabled CanvasKit binary is missing: ${wasmPath}
-Install a built react-native-skia-pdf release, or run \`yarn build-canvaskit-web-pdf\` in packages/skia.`
+Reinstall react-native-skia-pdf.`
     );
     process.exit(1);
   }

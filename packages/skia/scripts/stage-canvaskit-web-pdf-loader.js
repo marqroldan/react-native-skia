@@ -5,11 +5,14 @@
  *
  *   CanvasKitInitWithPDF.js           canvaskit.js, byte for byte
  *   CanvasKitPDFWasmFingerprint.js    size and SHA-256 of canvaskit.wasm
- *   canvaskit.wasm                    for Node (tests, headless), which loads
- *                                     the binary next to the glue
+ *   canvaskit.wasm                    the binary apps serve (setup-skia-web
+ *                                     copies it) and Node loads next to the
+ *                                     glue
  *
  * into src/web and, once `yarn build` produced them, lib/module/web and
- * lib/commonjs/web. The typings are tracked next to them in src/web.
+ * lib/commonjs/web. The src/web copies are tracked, with their typings, so a
+ * clean clone (CI, Jest, the example) works without the Emscripten build: run
+ * this after a new build-canvaskit-web-pdf and commit the three files.
  *
  * Usage (from packages/skia):
  *   node scripts/stage-canvaskit-web-pdf-loader.js [--require-lib]
@@ -140,6 +143,7 @@ if (require.main === module) {
 
 module.exports = {
   stagePdfCanvasKitLoaders,
+  fingerprintModule,
   LOADER,
   FINGERPRINT,
   WASM,

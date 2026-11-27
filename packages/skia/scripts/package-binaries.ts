@@ -309,43 +309,61 @@ const PdfSymbols = [
   /SkPDFDocument::onClose\s*\(/,
 ];
 
-const androidLlvmNm = () => {
+/**
+ * llvm-nm reads ELF, Mach-O and universal (lipo'd) archives on any host and
+ * demangles with each format's symbol prefix, so the Linux packaging job can
+ * check the Apple archives too. LLVM_NM picks one explicitly; otherwise the
+ * NDK's (ANDROID_NDK), else the llvm-nm on PATH.
+ */
+const llvmNm = () => {
+  if (process.env.LLVM_NM) {
+    return process.env.LLVM_NM;
+  }
   const ndk = process.env.ANDROID_NDK;
-  if (!ndk) {
-    throw new Error("ANDROID_NDK must be set to check the Android archives");
+  if (ndk) {
+    const prebuilt = path.join(ndk, "toolchains", "llvm", "prebuilt");
+    const host = fs.existsSync(prebuilt)
+      ? fs
+          .readdirSync(prebuilt)
+          .find((entry) =>
+            fs.existsSync(path.join(prebuilt, entry, "bin", "llvm-nm"))
+          )
+      : undefined;
+    if (host) {
+      return path.join(prebuilt, host, "bin", "llvm-nm");
+    }
   }
-  const prebuilt = path.join(ndk, "toolchains", "llvm", "prebuilt");
-  const host = fs
-    .readdirSync(prebuilt)
-    .find((entry) =>
-      fs.existsSync(path.join(prebuilt, entry, "bin", "llvm-nm"))
-    );
-  if (!host) {
-    throw new Error(`No llvm-nm under ${prebuilt}`);
-  }
-  return path.join(prebuilt, host, "bin", "llvm-nm");
+  return "llvm-nm";
 };
 
-/** Refuses an archive built without the PDF backend. */
-const verifyPdfSymbols = (archive: string, target: "android" | "apple") => {
+/** Refuses an archive (or one slice of it) built without the PDF backend. */
+const verifyPdfSymbols = (archive: string, arch?: string) => {
   requireFile(archive);
-  const options = { encoding: "utf8" as const, maxBuffer: 512 * 1024 * 1024 };
-  const symbols =
-    target === "android"
-      ? // The target-aware llvm-nm demangles ELF symbols itself.
-        execFileSync(
-          androidLlvmNm(),
-          ["--defined-only", "--extern-only", "--demangle", archive],
-          options
-        )
-      : execFileSync("xcrun", ["c++filt"], {
-          ...options,
-          input: execFileSync("xcrun", ["nm", "-gU", archive], options),
-        });
+  let symbols: string;
+  try {
+    symbols = execFileSync(
+      llvmNm(),
+      [
+        "--defined-only",
+        "--extern-only",
+        "--demangle",
+        // Mach-O only: one slice of a universal archive at a time.
+        ...(arch ? [`--arch=${arch}`] : []),
+        archive,
+      ],
+      { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 }
+    );
+  } catch (error) {
+    throw new Error(
+      `Cannot list the symbols of ${archive} with ${llvmNm()} (set LLVM_NM or ANDROID_NDK): ${
+        (error as Error).message
+      }`
+    );
+  }
   const missing = PdfSymbols.filter((symbol) => !symbol.test(symbols));
   if (missing.length > 0) {
     throw new Error(
-      `${archive} does not link the PDF backend (missing ${missing
+      `${archive}${arch ? ` (${arch})` : ""} does not link the PDF backend (missing ${missing
         .map((symbol) => symbol.source)
         .join(", ")}): build Skia with skia_enable_pdf=true`
     );
@@ -354,15 +372,19 @@ const verifyPdfSymbols = (archive: string, target: "android" | "apple") => {
 
 const verifyPdfArchives = () => {
   for (const abi of ANDROID_ABIS) {
-    verifyPdfSymbols(
-      path.join(LibsRoot, "android", abi, "libskia.a"),
-      "android"
-    );
+    verifyPdfSymbols(path.join(LibsRoot, "android", abi, "libskia.a"));
   }
+  // Every slice of each SDK's universal library, as its metadata lists them.
   for (const sdk of appleSDKs) {
-    verifyPdfSymbols(path.join(LibsRoot, "apple", sdk, "libskia.a"), "apple");
+    const directory = path.join(LibsRoot, "apple", sdk);
+    const { architectures } = JSON.parse(
+      fs.readFileSync(path.join(directory, "metadata.json"), "utf8")
+    ) as { architectures: string[] };
+    for (const arch of architectures) {
+      verifyPdfSymbols(path.join(directory, "libskia.a"), arch);
+    }
   }
-  console.log("📄 libskia.a links the PDF backend on every ABI and SDK");
+  console.log("📄 libskia.a links the PDF backend on every ABI and slice");
 };
 
 const sha256 = (file: string) => {

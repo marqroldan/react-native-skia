@@ -365,7 +365,7 @@ jobs:
 
   # Archives the build outputs as the release assets and writes their
   # checksums.json. The Apple libraries are already lipo'd by the build jobs,
-  # so this only needs zip.
+  # so this only needs zip, and llvm-nm for the PDF symbol check.
   package:
     needs: [prepare, build-skia, build-dawn]
     runs-on: ubuntu-latest
@@ -399,6 +399,14 @@ jobs:
         with:
           pattern: dawn-*
           path: artifacts
+
+      # package-binaries checks with llvm-nm that every Android and Apple
+      # libskia.a links the PDF backend.
+      - name: Install llvm-nm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm
+          echo "LLVM_NM=$(command -v llvm-nm)" >> "$GITHUB_ENV"
 
       - name: Package
         working-directory: packages/skia

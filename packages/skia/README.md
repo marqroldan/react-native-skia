@@ -106,12 +106,14 @@ version and Dawn commit).
 
 ### Web
 
-The web loader bundles a PDF-enabled CanvasKit build (WebGL and SkPDF
-together, with software surfaces where WebGL is unavailable). Serve its
-matching `canvaskit.wasm`, which differs from the stock `canvaskit-wasm` binary:
+The web loader bundles CanvasKit with PDF, WebGL, and software rendering.
+Serve the matching `src/web/canvaskit.wasm` from your app. The
+`setup-skia-web` command copies it to `public/` for Expo with Metro or to
+the folder you pass for other setups.
 
 ```sh
-npx setup-skia-web public
+npx setup-skia-web          # Expo: public/canvaskit.wasm
+npx setup-skia-web static   # any folder your web server serves
 ```
 
 ```ts
@@ -119,8 +121,19 @@ import { LoadSkiaWeb } from "react-native-skia/lib/module/web";
 await LoadSkiaWeb({ locateFile: (file) => `/${file}` });
 ```
 
-A stock CanvasKit from a CDN can still be passed as `CanvasKitInit`, but
-`Skia.PDF` is then unavailable.
+Pass the stock initializer explicitly when using its CDN binary. Stock
+CanvasKit reports `Skia.PDF.isAvailable()` as `false`.
+
+```ts
+import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit";
+import { version } from "canvaskit-wasm/package.json";
+
+await LoadSkiaWeb({
+  CanvasKitInit,
+  locateFile: (file) =>
+    `https://cdn.jsdelivr.net/npm/canvaskit-wasm@${version}/bin/full/${file}`,
+});
+```
 
 ### Building a release
 
@@ -131,10 +144,29 @@ yarn build-skia                      # every Android ABI and Apple SDK, with SkP
 yarn build-dawn
 yarn package-binaries --skia-version=m158a --update-binaries-json
 # upload build/release/* as the fork's GitHub release binaries-158.1.0
-yarn build-canvaskit-web-pdf         # dist/canvaskit-web-pdf
+yarn build-canvaskit-web-pdf         # dist/canvaskit-web-pdf, restages src/web
+# commit src/web/{CanvasKitInitWithPDF.js,CanvasKitPDFWasmFingerprint.js,canvaskit.wasm}
 yarn build
 node scripts/pack-pdf-package.js --version=3.13.1 --release-dir=build/release
 ```
+
+`yarn build-skia` and `yarn copy-skia-headers` fetch `dawn-headers.zip` from
+upstream's `binaries-<version>` release (the asset is upstream's, byte for byte),
+so they work before the fork's release exists. `package-binaries` checks the PDF
+symbols of every `libskia.a` with `llvm-nm` (`LLVM_NM`, else the NDK's from
+`ANDROID_NDK`, else the one on `PATH`), slice by slice for the Apple libraries.
+
+Until `build/release` is uploaded, Gradle, CocoaPods and SwiftPM can't download
+the fork's native assets. Build the example against them from a local mirror,
+laid out as `<dir>/binaries-158.1.0/<asset>`:
+
+```sh
+mkdir -p build/mirror
+ln -s "$PWD/build/release" build/mirror/binaries-158.1.0
+export REACT_NATIVE_SKIA_BINARIES_URL="file://$PWD/build/mirror"
+```
+
+The mirror then also serves `dawn-headers.zip`, which `build/release` holds.
 
 To reuse upstream Dawn, stage its unpacked archives in `libs/dawn` and pass
 `--dawn-release-dir=/path/to/upstream-assets` to `package-binaries`. Put the

@@ -17,6 +17,15 @@ Additionally, you'll find manual installation steps for any webpack projects.
 
 It should also be mentionned that React Native Skia can be used on projects without the need to install React Native Web.
 
+:::info PDF fork (react-native-skia-pdf)
+
+This fork bundles a PDF-enabled CanvasKit build. Use `setup-skia-web` to serve
+the matching `react-native-skia/src/web/canvaskit.wasm` file locally. The
+`CanvasKitInit` option in [Using a CDN](#using-a-cdn) loads stock CanvasKit,
+which reports `Skia.PDF.isAvailable()` as `false`.
+
+:::
+
 ## Expo
 
 ### Automatic configuration
@@ -137,15 +146,17 @@ LoadSkiaWeb().then(async () => {
 
 Below, CanvasKit loads via code-splitting from a CDN.
 It is critical that the CDN-hosted CanvasKit version aligns with React Native Skia's requirements.
+Pass the stock initializer as `CanvasKitInit` to match the CDN binary. Stock CanvasKit leaves PDF generation unavailable.
 
 ```tsx
 import { WithSkiaWeb } from "react-native-skia/lib/module/web";
+import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit";
 import { version } from 'canvaskit-wasm/package.json';
 
 export default function App() {
   return (
     <WithSkiaWeb
-      opts={{ locateFile: (file) => `https://cdn.jsdelivr.net/npm/canvaskit-wasm@${version}/bin/full/${file}` }}
+      opts={{ CanvasKitInit, locateFile: (file) => `https://cdn.jsdelivr.net/npm/canvaskit-wasm@${version}/bin/full/${file}` }}
       getComponent={() => import("./MySkiaComponent")}
     />
   );
@@ -156,9 +167,11 @@ Alternatively, use deferred component registration:
 
 ```tsx
 import { LoadSkiaWeb } from "react-native-skia/lib/module/web";
+import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit";
 import { version } from 'canvaskit-wasm/package.json';
 
 LoadSkiaWeb({
+  CanvasKitInit,
   locateFile: (file) => `https://cdn.jsdelivr.net/npm/canvaskit-wasm@${version}/bin/full/${file}`
 }).then(async () => {
   const App = (await import("./src/App")).default;
@@ -168,7 +181,7 @@ LoadSkiaWeb({
 
 ### Verifying the CanvasKit binary
 
-In development, React Native Skia checks that the `canvaskit.wasm` file it downloads matches the CanvasKit version it bundles, and fails with a descriptive error if it doesn't.
+In development, React Native Skia checks that the `canvaskit.wasm` file it downloads matches the CanvasKit build it bundles, and fails with a descriptive error if it doesn't. The check is skipped when a `CanvasKitInit` override is passed.
 Pass `verifyWasm: false` to `LoadSkiaWeb` or `WithSkiaWeb` to disable the check, or `verifyWasm: true` to also run it in production.
 
 ## WebGL Contexts
@@ -243,7 +256,8 @@ const newConfiguration = {
               stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
             },
             async () => {
-              const src = require.resolve("canvaskit-wasm/bin/full/canvaskit.wasm");
+              // The PDF-enabled binary matching the bundled glue.
+              const src = require.resolve("react-native-skia/src/web/canvaskit.wasm");
               if (!compilation.getAsset(src)) {
                 compilation.emitAsset("/canvaskit.wasm", new sources.RawSource(await fs.promises.readFile(src)));
               }

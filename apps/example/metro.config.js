@@ -94,13 +94,13 @@ function historyApiFallback(middleware) {
 }
 
 // Serves the PDF-enabled canvaskit.wasm that matches the canvaskit.js glue
-// react-native-skia bundles (see index.web.js), built by
-// `yarn build-canvaskit-web-pdf` in packages/skia.
+// react-native-skia bundles (see index.web.js), tracked next to it in
+// packages/skia/src/web.
 function serveCanvasKitWasm(middleware) {
   const fs = require("fs");
   const wasm = path.join(
     path.dirname(require.resolve("react-native-skia/package.json")),
-    "dist/canvaskit-web-pdf/canvaskit.wasm",
+    "src/web/canvaskit.wasm",
   );
   return (req, res, next) => {
     if ((req.url ?? "").split("?")[0] !== "/canvaskit.wasm") {
@@ -109,7 +109,7 @@ function serveCanvasKitWasm(middleware) {
     if (!fs.existsSync(wasm)) {
       res.statusCode = 404;
       res.end(
-        `Missing ${wasm}: run yarn build-canvaskit-web-pdf in packages/skia.`,
+        `Missing ${wasm}: check out packages/skia/src/web/canvaskit.wasm.`,
       );
       return undefined;
     }
